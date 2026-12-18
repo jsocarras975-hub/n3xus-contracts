@@ -7,3 +7,9 @@ out/
 next-env.d.ts
 .vercel
 .DS_Store
+
+# Mobile app (Expo) — has its own package.json
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/*.tsbuildinfo

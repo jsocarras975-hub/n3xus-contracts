@@ -7,7 +7,7 @@ import { appUrl, sendEmail } from "@/lib/email";
 import { buildAgreementPdf, pdfPageCount, placementFields, type PlacementPreset } from "@/lib/pdf";
 import { isStorageConfigured, storePdf } from "@/lib/storage";
 import { UPLOADED_ORIGINAL_PATHNAME } from "@/lib/envelopes";
-import { isAdminAuthed } from "@/lib/admin";
+import { isAdminRequestAuthed } from "@/lib/admin";
 import { formatFee } from "@/lib/contract";
 
 export const runtime = "nodejs";
@@ -39,8 +39,45 @@ interface CreateBody {
   placementPage?: number | null;
 }
 
+/** Admin: list envelopes newest first (mobile dashboard; mirrors app/page.tsx). */
+export async function GET(req: Request) {
+  if (!(await isAdminRequestAuthed(req))) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  const sql = getDb();
+  if (!sql) return NextResponse.json(SETUP_ERROR, { status: 503 });
+  const rows = await sql`
+    select e.id, e.title, e.client_name, e.project_name, e.fee_cents, e.currency,
+           e.status, e.expires_at, e.completed_at, e.created_at, e.updated_at,
+           s.name as signer_name, s.email as signer_email, s.status as signer_status,
+           s.signed_at as signer_signed_at
+    from envelopes e
+    left join signers s on s.envelope_id = e.id
+    order by e.created_at desc
+    limit 100`;
+  return NextResponse.json({
+    envelopes: rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      clientName: r.client_name,
+      projectName: r.project_name,
+      feeCents: r.fee_cents,
+      currency: r.currency,
+      status: r.status,
+      expiresAt: r.expires_at,
+      completedAt: r.completed_at,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      signerName: r.signer_name,
+      signerEmail: r.signer_email,
+      signerStatus: r.signer_status,
+      signerSignedAt: r.signer_signed_at,
+    })),
+  });
+}
+
 export async function POST(req: Request) {
-  if (!(await isAdminAuthed())) {
+  if (!(await isAdminRequestAuthed(req))) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const sql = getDb();

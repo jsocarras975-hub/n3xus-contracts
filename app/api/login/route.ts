@@ -14,7 +14,8 @@ export async function POST(req: Request) {
   if (!body.password || !checkPassword(body.password)) {
     return NextResponse.json({ error: "invalid_password" }, { status: 401 });
   }
-  const res = NextResponse.json({ ok: true });
+  // Token is also returned for the mobile app (Bearer auth); cookie unchanged.
+  const res = NextResponse.json({ ok: true, token: adminCookieValue() });
   res.cookies.set(ADMIN_COOKIE, adminCookieValue(), {
     httpOnly: true,
     sameSite: "lax",

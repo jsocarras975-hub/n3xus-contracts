@@ -35,3 +35,16 @@ export async function isAdminAuthed(): Promise<boolean> {
   const value = store.get(ADMIN_COOKIE)?.value;
   return Boolean(value && safeEqual(value, sessionValue()));
 }
+
+/**
+ * Admin check for API routes: accepts the web cookie OR
+ * `Authorization: Bearer <sessionValue>` (the token POST /api/login returns
+ * for the mobile app, which cannot rely on cookies).
+ */
+export async function isAdminRequestAuthed(req: Request): Promise<boolean> {
+  if (!isAdminConfigured()) return true; // setup/demo mode
+  const auth = req.headers.get("authorization") ?? "";
+  const bearer = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length).trim() : "";
+  if (bearer && safeEqual(bearer, sessionValue())) return true;
+  return isAdminAuthed();
+}

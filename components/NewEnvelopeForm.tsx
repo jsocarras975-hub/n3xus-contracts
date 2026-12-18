@@ -10,10 +10,24 @@ interface Result {
   expiresAt: string;
 }
 
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 export default function NewEnvelopeForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [pageMode, setPageMode] = useState<"last" | "specific">("last");
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -21,7 +35,12 @@ export default function NewEnvelopeForm() {
     setError(null);
     setResult(null);
     const form = new FormData(e.currentTarget);
-    const payload = {
+    if (pdfFile && pdfFile.size > MAX_UPLOAD_BYTES) {
+      setError("PDF is too large. The limit is 4 MB.");
+      setBusy(false);
+      return;
+    }
+    const payload: Record<string, unknown> = {
       clientName: form.get("clientName"),
       clientEmail: form.get("clientEmail"),
       projectName: form.get("projectName"),
@@ -29,6 +48,13 @@ export default function NewEnvelopeForm() {
       expiryDays: Number(form.get("expiryDays")),
       message: form.get("message"),
     };
+    if (pdfFile) {
+      payload.pdfBase64 = await fileToBase64(pdfFile);
+      payload.pdfFileName = pdfFile.name;
+      payload.placementPreset = form.get("placementPreset");
+      payload.placementPage =
+        pageMode === "specific" ? Number(form.get("placementPage")) : null;
+    }
     try {
       const res = await fetch("/api/envelopes", {
         method: "POST",
@@ -79,10 +105,56 @@ export default function NewEnvelopeForm() {
       </div>
       <label htmlFor="message">Message to client (optional)</label>
       <textarea id="message" name="message" rows={3} />
-      <p className="muted">
-        The built-in N3xUs services agreement is filled with the client, project, and
-        fee. The client signs with signature, initials, and date fields.
-      </p>
+      <label htmlFor="pdfFile">Upload a PDF to sign instead (optional, max 4 MB)</label>
+      <input
+        id="pdfFile"
+        name="pdfFile"
+        type="file"
+        accept="application/pdf,.pdf"
+        onChange={(e) => setPdfFile(e.target.files?.[0] ?? null)}
+      />
+      {pdfFile ? (
+        <>
+          <div className="grid2">
+            <div>
+              <label htmlFor="placementPreset">Signature position</label>
+              <select id="placementPreset" name="placementPreset" defaultValue="bottom-left">
+                <option value="bottom-left">Bottom left</option>
+                <option value="bottom-right">Bottom right</option>
+                <option value="top-right">Top right</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pageMode">Signature page</label>
+              <select
+                id="pageMode"
+                value={pageMode}
+                onChange={(e) => setPageMode(e.target.value as "last" | "specific")}
+              >
+                <option value="last">Last page</option>
+                <option value="specific">Specific page…</option>
+              </select>
+            </div>
+          </div>
+          {pageMode === "specific" && (
+            <>
+              <label htmlFor="placementPage">Page number</label>
+              <input id="placementPage" name="placementPage" type="number" min="1" required />
+            </>
+          )}
+          <p className="muted">
+            The client reviews your PDF and signs at the chosen position; initials and
+            date are placed beside the signature. Make sure that corner of the page has
+            room — placement is a fixed preset, not drag-and-drop.
+          </p>
+        </>
+      ) : (
+        <p className="muted">
+          Without an upload, the built-in N3xUs services agreement is filled with the
+          client, project, and fee. Either way, the client signs with signature,
+          initials, and date fields.
+        </p>
+      )}
       <button type="submit" disabled={busy}>
         {busy ? "Creating…" : "Create and send for signing"}
       </button>

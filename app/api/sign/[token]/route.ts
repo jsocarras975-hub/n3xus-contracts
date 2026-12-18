@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb, SETUP_ERROR } from "@/lib/db";
-import { findByToken, tokenProblem } from "@/lib/envelopes";
+import { findByToken, getOriginalDocument, tokenProblem } from "@/lib/envelopes";
 import { writeAuditEvent } from "@/lib/audit";
 import { agreementParagraphs, CONSENT_TEXT, CONSENT_TEXT_VERSION } from "@/lib/contract";
 
@@ -36,8 +36,12 @@ export async function GET(
     });
   }
 
+  const original = await getOriginalDocument(ctx.envelopeId);
+  const isUploaded = Boolean(original?.isUploaded);
+
   return NextResponse.json({
     envelopeId: ctx.envelopeId,
+    documentType: isUploaded ? "uploaded" : "built-in",
     title: ctx.title,
     clientName: ctx.clientName,
     projectName: ctx.projectName,
@@ -46,13 +50,16 @@ export async function GET(
     signerName: ctx.signerName,
     signerEmail: ctx.signerEmail,
     expiresAt: ctx.expiresAt,
-    paragraphs: agreementParagraphs({
-      clientName: ctx.clientName,
-      projectName: ctx.projectName,
-      feeCents: ctx.feeCents,
-      currency: ctx.currency,
-      envelopeId: ctx.envelopeId,
-    }),
+    // Uploaded documents are viewed via GET /api/sign/<token>/document.
+    paragraphs: isUploaded
+      ? []
+      : agreementParagraphs({
+          clientName: ctx.clientName,
+          projectName: ctx.projectName,
+          feeCents: ctx.feeCents,
+          currency: ctx.currency,
+          envelopeId: ctx.envelopeId,
+        }),
     consentText: CONSENT_TEXT,
     consentTextVersion: CONSENT_TEXT_VERSION,
   });

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 interface SigningData {
+  documentType?: "built-in" | "uploaded";
   title: string;
   clientName: string;
   projectName: string;
@@ -181,11 +182,28 @@ export default function SigningView({ token }: { token: string }) {
         Prepared for {data.clientName}. Please review the agreement, then sign below.
         This link expires {new Date(data.expiresAt).toLocaleString()}.
       </p>
-      <div className="card contract">
-        {data.paragraphs.map((p, i) => (
-          <p key={i}>{p}</p>
-        ))}
-      </div>
+      {data.documentType === "uploaded" ? (
+        <div className="card">
+          <iframe
+            className="pdf-frame"
+            src={`/api/sign/${token}/document`}
+            title="Document to sign"
+          />
+          <p className="muted">
+            Trouble viewing it here?{" "}
+            <a href={`/api/sign/${token}/document`} target="_blank" rel="noreferrer">
+              Open the document in a new tab
+            </a>
+            .
+          </p>
+        </div>
+      ) : (
+        <div className="card contract">
+          {data.paragraphs.map((p, i) => (
+            <p key={i}>{p}</p>
+          ))}
+        </div>
+      )}
       <form className="card" onSubmit={onSubmit}>
         <h2>Sign</h2>
         <label className="checkbox">

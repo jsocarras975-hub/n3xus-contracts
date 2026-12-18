@@ -127,7 +127,17 @@ export async function stampSignedPdf(
     color: MUTED,
   });
 
-  // Audit certificate page
+  appendAuditPage(doc, font, bold, input);
+  return doc.save();
+}
+
+/** Append the signing audit certificate page shared by both flows. */
+function appendAuditPage(
+  doc: PDFDocument,
+  font: PDFFont,
+  bold: PDFFont,
+  input: StampInput,
+) {
   const auditPage = doc.addPage([612, 792]);
   header(auditPage, font, bold);
   let y = 792 - 120;
@@ -162,6 +172,98 @@ export async function stampSignedPdf(
     auditPage.drawText(line, { x: 48, y, size: 9.5, font, color: MUTED });
     y -= 14;
   }
+}
 
+/** Page count of an uploaded PDF; throws if pdf-lib cannot parse it. */
+export async function pdfPageCount(bytes: Uint8Array): Promise<number> {
+  const doc = await PDFDocument.load(bytes);
+  return doc.getPageCount();
+}
+
+export type PlacementPreset = "bottom-left" | "bottom-right" | "top-right";
+
+export interface FieldPlacement {
+  type: "signature" | "initials" | "date";
+  label: string;
+  page: number;
+  /** Normalized 0..1, origin top-left, y grows downward. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Field placement v1 for uploaded PDFs: fixed presets instead of visual
+ * drag-and-drop. The signature box sits in the named corner of the chosen
+ * page; initials and date sit beside it on the same row.
+ */
+export function placementFields(preset: PlacementPreset, page: number): FieldPlacement[] {
+  const height = 0.07;
+  const y = preset === "top-right" ? 0.05 : 0.85;
+  const signature = { type: "signature" as const, label: "Client signature", page, y, height, width: 0.38 };
+  const initials = { type: "initials" as const, label: "Initials", page, y, height, width: 0.11 };
+  const date = { type: "date" as const, label: "Date", page, y, height, width: 0.18 };
+  if (preset === "bottom-left") {
+    return [
+      { ...signature, x: 0.06 },
+      { ...initials, x: 0.47 },
+      { ...date, x: 0.61 },
+    ];
+  }
+  // Signature in the right corner; initials/date to its left.
+  return [
+    { ...signature, x: 0.56 },
+    { ...initials, x: 0.41 },
+    { ...date, x: 0.2 },
+  ];
+}
+
+/**
+ * Stamp signature/initials/date onto an uploaded PDF at the stored field
+ * coordinates (normalized, top-left origin) and append the audit page.
+ */
+export async function stampUploadedPdf(
+  originalBytes: Uint8Array,
+  fields: FieldPlacement[],
+  input: StampInput,
+): Promise<Uint8Array> {
+  const doc = await PDFDocument.load(originalBytes);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const pages = doc.getPages();
+
+  const base64 = input.signaturePngDataUrl.replace(/^data:image\/png;base64,/, "");
+  const signatureImage = await doc.embedPng(Buffer.from(base64, "base64"));
+
+  for (const field of fields) {
+    const page = pages[Math.min(Math.max(field.page, 1), pages.length) - 1];
+    const { width: pageWidth, height: pageHeight } = page.getSize();
+    const x = field.x * pageWidth;
+    const w = field.width * pageWidth;
+    const h = field.height * pageHeight;
+    // Convert top-left normalized y to pdf-lib's bottom-left origin.
+    const y = pageHeight - (field.y + field.height) * pageHeight;
+
+    // Light backing so the stamp stays legible over document text.
+    page.drawRectangle({ x, y, width: w, height: h, color: rgb(1, 1, 1), opacity: 0.85 });
+    page.drawLine({ start: { x, y }, end: { x: x + w, y }, thickness: 1, color: MUTED });
+    page.drawText(field.label, { x, y: y + h + 3, size: 8, font: bold, color: MUTED });
+
+    if (field.type === "signature") {
+      const scale = Math.min(w / signatureImage.width, h / signatureImage.height);
+      const imgW = signatureImage.width * scale;
+      const imgH = signatureImage.height * scale;
+      page.drawImage(signatureImage, { x: x + 2, y: y + (h - imgH) / 2, width: imgW, height: imgH });
+      const nameY = y - 13 >= 24 ? y - 13 : y + h + 14;
+      page.drawText(`Signed by ${input.signerName}`, { x, y: nameY, size: 9, font, color: MUTED });
+    } else if (field.type === "initials") {
+      page.drawText(input.initials, { x: x + 4, y: y + h / 2 - 5, size: 14, font: bold, color: INK });
+    } else if (field.type === "date") {
+      page.drawText(input.date, { x: x + 4, y: y + h / 2 - 4, size: 11, font, color: INK });
+    }
+  }
+
+  appendAuditPage(doc, font, bold, input);
   return doc.save();
 }

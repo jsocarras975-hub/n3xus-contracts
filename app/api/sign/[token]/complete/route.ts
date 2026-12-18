@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { getDb, SETUP_ERROR } from "@/lib/db";
-import { findByToken, tokenProblem } from "@/lib/envelopes";
+import { findByToken, getOriginalDocument, getSignerFields, tokenProblem } from "@/lib/envelopes";
 import { clientIp, writeAuditEvent } from "@/lib/audit";
 import { sendEmail } from "@/lib/email";
-import { buildAgreementPdf, stampSignedPdf } from "@/lib/pdf";
-import { storePdf } from "@/lib/storage";
+import { buildAgreementPdf, stampSignedPdf, stampUploadedPdf } from "@/lib/pdf";
+import { fetchPdf, storePdf } from "@/lib/storage";
 import { sha256Hex } from "@/lib/tokens";
 import { CONSENT_TEXT_VERSION } from "@/lib/contract";
 
@@ -68,16 +68,12 @@ export async function POST(
   }
 
   const signedAt = new Date();
-  const original = await buildAgreementPdf({
-    clientName: ctx.clientName,
-    projectName: ctx.projectName,
-    feeCents: ctx.feeCents,
-    currency: ctx.currency,
-    envelopeId: ctx.envelopeId,
-  });
-  const originalSha256 = sha256Hex(original.bytes);
+  const originalDoc = await getOriginalDocument(ctx.envelopeId);
+  const isUploaded = Boolean(originalDoc?.isUploaded);
 
-  const finalBytes = await stampSignedPdf(original.bytes, original.signatureLineY, {
+  let originalSha256: string;
+  let finalBytes: Uint8Array;
+  const stampInput = (sha: string) => ({
     signaturePngDataUrl: signature,
     signerName,
     initials,
@@ -89,9 +85,44 @@ export async function POST(
       ipAddress: clientIp(req),
       userAgent: req.headers.get("user-agent"),
       consentTextVersion: CONSENT_TEXT_VERSION,
-      originalSha256,
+      originalSha256: sha,
     },
   });
+
+  if (isUploaded) {
+    const originalBytes = originalDoc?.blobPathname
+      ? await fetchPdf(originalDoc.blobPathname).catch((err) => {
+          console.error("[storage] original fetch failed", err);
+          return null;
+        })
+      : null;
+    if (!originalBytes) {
+      return NextResponse.json(
+        {
+          error: "document_unavailable",
+          message: "The document could not be loaded for signing. Try again shortly.",
+        },
+        { status: 502 },
+      );
+    }
+    originalSha256 = sha256Hex(originalBytes);
+    const fields = await getSignerFields(ctx.envelopeId, ctx.signerId);
+    finalBytes = await stampUploadedPdf(originalBytes, fields, stampInput(originalSha256));
+  } else {
+    const original = await buildAgreementPdf({
+      clientName: ctx.clientName,
+      projectName: ctx.projectName,
+      feeCents: ctx.feeCents,
+      currency: ctx.currency,
+      envelopeId: ctx.envelopeId,
+    });
+    originalSha256 = sha256Hex(original.bytes);
+    finalBytes = await stampSignedPdf(
+      original.bytes,
+      original.signatureLineY,
+      stampInput(originalSha256),
+    );
+  }
   const finalSha256 = sha256Hex(finalBytes);
   const stored = await storePdf(`envelopes/${ctx.envelopeId}/signed.pdf`, finalBytes).catch(
     (err) => {
@@ -153,7 +184,7 @@ export async function POST(
     contentBase64: Buffer.from(finalBytes).toString("base64"),
   };
   const summaryText = [
-    `The N3xUs services agreement for ${ctx.projectName} has been signed by ${signerName} (${ctx.signerEmail}).`,
+    `The ${isUploaded ? "document" : "N3xUs services agreement"} for ${ctx.projectName} has been signed by ${signerName} (${ctx.signerEmail}).`,
     `Signed at (UTC): ${signedAt.toISOString()}`,
     `Envelope ID: ${ctx.envelopeId}`,
     `Original SHA-256: ${originalSha256}`,

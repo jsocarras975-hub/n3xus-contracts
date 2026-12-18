@@ -56,6 +56,76 @@ export async function findByToken(token: string): Promise<SigningContext | null>
   };
 }
 
+/**
+ * Uploaded originals are stored under this pathname suffix; the built-in
+ * agreement uses `original.pdf`. That suffix is how an envelope's document
+ * type is determined without a schema change.
+ */
+export const UPLOADED_ORIGINAL_PATHNAME = (envelopeId: string) =>
+  `envelopes/${envelopeId}/uploaded-original.pdf`;
+
+export interface OriginalDocument {
+  blobUrl: string | null;
+  blobPathname: string | null;
+  sha256: string;
+  sizeBytes: number;
+  isUploaded: boolean;
+}
+
+export async function getOriginalDocument(
+  envelopeId: string,
+): Promise<OriginalDocument | null> {
+  const sql = getDb();
+  if (!sql) return null;
+  const rows = await sql`
+    select blob_url, blob_pathname, sha256, size_bytes
+    from documents
+    where envelope_id = ${envelopeId} and kind = 'original'
+    order by created_at desc
+    limit 1`;
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    blobUrl: r.blob_url,
+    blobPathname: r.blob_pathname,
+    sha256: r.sha256,
+    sizeBytes: r.size_bytes,
+    isUploaded: Boolean(r.blob_pathname?.endsWith("/uploaded-original.pdf")),
+  };
+}
+
+export interface StoredField {
+  type: "signature" | "initials" | "date";
+  label: string;
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export async function getSignerFields(
+  envelopeId: string,
+  signerId: string,
+): Promise<StoredField[]> {
+  const sql = getDb();
+  if (!sql) return [];
+  const rows = await sql`
+    select type, label, page, x, y, width, height
+    from fields
+    where envelope_id = ${envelopeId} and signer_id = ${signerId}
+    order by created_at`;
+  return rows.map((r) => ({
+    type: r.type,
+    label: r.label,
+    page: r.page,
+    x: r.x,
+    y: r.y,
+    width: r.width,
+    height: r.height,
+  }));
+}
+
 export type TokenProblem =
   | "not_found"
   | "revoked"

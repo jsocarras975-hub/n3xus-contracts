@@ -12,14 +12,18 @@ private Vercel Blob storage, Resend email, pdf-lib server-side stamping.
 ## How it works
 
 1. Operator signs in to the dashboard and creates an envelope at
-   `/envelopes/new`. The built-in N3xUs services agreement
-   (`lib/contract.ts`) is filled with the client, project, and fee.
-2. The server generates the original PDF, hashes it, stores it in private
-   Blob storage (when configured), creates a random signing token, and
-   stores only the token's SHA-256 hash.
-3. The client opens `/sign/<token>`, reviews the agreement, checks the
-   electronic-signing consent box, draws or types a signature, adds
-   initials and date, and submits.
+   `/envelopes/new`. Either the built-in N3xUs services agreement
+   (`lib/contract.ts`) is filled with the client, project, and fee, or the
+   operator uploads their own PDF (max 4 MB) to be signed instead.
+2. The server generates (or receives) the original PDF, hashes it, stores
+   it in private Blob storage, creates a random signing token, and stores
+   only the token's SHA-256 hash. Uploaded PDFs require Blob storage —
+   there is no regenerate-from-data fallback for them.
+3. The client opens `/sign/<token>`, reviews the agreement (uploaded PDFs
+   are streamed through the token-authorized
+   `/api/sign/<token>/document` route; the private Blob URL is never
+   exposed), checks the electronic-signing consent box, draws or types a
+   signature, adds initials and date, and submits.
 4. The server validates the token, consent, and fields, stamps the
    signature into the PDF, appends an audit certificate page, hashes the
    final file, marks the envelope signed, and emails the signed PDF to
@@ -144,9 +148,13 @@ Muse to keep working in it.
 
 - Single signer per envelope; the schema already supports ordering for
   multi-signer support later.
-- Built-in agreement only. Uploaded-PDF envelopes (render, place fields,
-  stamp) are the next feature; `fields` already stores normalized
-  coordinates for that.
+- Uploaded PDFs are capped at 4 MB (base64 JSON must stay under Vercel's
+  request-body limit) and must be unencrypted. Field placement is preset
+  only — signature at bottom-left, bottom-right, or top-right of the last
+  page or a chosen page, with initials and date beside it — not visual
+  drag-and-drop, so leave that corner of the page clear. Coordinates are
+  stored normalized (0..1, top-left origin) in `fields` for a future
+  visual placement UI.
 - No reminder emails, decline flow UI, or void/resend actions in the
   dashboard yet; statuses and audit events for them exist in the schema.
 - Envelope creation uses sequential inserts; wrap in a transaction
